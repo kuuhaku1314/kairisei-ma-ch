@@ -987,8 +987,7 @@ func (s *Account) ExecUserBuff(userBuffID int, now time.Time) (userBuffExecResul
 		}
 	}
 	item, exists := s.items[profile.ItemID]
-	if !exists || item.Num < profile.RequiredNum ||
-		item.LimitTime > 0 && nowUnix >= int64(item.LimitTime) {
+	if !exists || item.Num < profile.RequiredNum || itemExpiredAt(item, nowUnix) {
 		return userBuffExecResult{}, ErrInsufficientMaterials
 	}
 	changedBosses := make([]json.RawMessage, 0, len(targets))

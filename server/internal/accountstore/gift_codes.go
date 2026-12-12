@@ -39,11 +39,7 @@ const giftCodeSchema = `CREATE TABLE cn_gift_code (
  PRIMARY KEY(code_id,scope), UNIQUE(claim_group,user_id));
  CREATE INDEX cn_gift_redemption_batch ON cn_gift_redemption(batch_id,claimed_at);`
 
-type giftQuery interface {
-	QueryRow(query string, args ...any) *sql.Row
-}
-
-func readGiftRegistry(q giftQuery) (GiftBatchRegistry, int, error) {
+func readGiftRegistry(q rowQuerier) (GiftBatchRegistry, int, error) {
 	registry := GiftBatchRegistry{NextID: 1, Batches: []game.GiftCodeBatch{}}
 	var raw []byte
 	var revision int
@@ -73,7 +69,7 @@ func giftClaimGroup(batch game.GiftCodeBatch) any {
 	return fmt.Sprintf("batch:%d", batch.ID)
 }
 
-func lookupGift(q giftQuery, userID int, codeID int64, canonical string, now time.Time) (game.GiftCodeOffer, int, error) {
+func lookupGift(q rowQuerier, userID int, codeID int64, canonical string, now time.Time) (game.GiftCodeOffer, int, error) {
 	var offer game.GiftCodeOffer
 	var batchID, enabled int
 	query := `SELECT code_id,batch_id,enabled FROM cn_gift_code WHERE canonical=?`
@@ -160,11 +156,12 @@ func (accounts *Accounts) PrepareGiftCode(userID int, code string, now time.Time
 	if err != nil {
 		return game.GiftCodeOffer{}, 1, nil
 	}
-	db, err := accounts.storage.OpenRead()
+	tx, err := accounts.storage.beginReadSnapshot()
 	if err != nil {
 		return game.GiftCodeOffer{}, 0, err
 	}
-	return lookupGift(db, userID, 0, canonical, now)
+	defer tx.Rollback()
+	return lookupGift(tx, userID, 0, canonical, now)
 }
 
 // The account coordinator already holds this player's lock. Recheck policy,

@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -130,19 +129,14 @@ func (s *Database) GenerateGiftCodes(input GiftCodeGeneration) ([]int64, error) 
 	}
 	defer tx.Rollback()
 	key := "gift-generate:" + input.RequestKey
-	var previous []byte
-	var previousSHA string
-	err = tx.QueryRow(`SELECT result_json,request_sha256 FROM cn_admin_action_receipt WHERE operation_key=? AND user_id=0`, key).Scan(&previous, &previousSHA)
-	if err == nil {
-		if hash != previousSHA {
-			return nil, errors.New("操作编号已用于其他生成请求")
-		}
+	previous, err := readActionReceipt(tx, key, 0, hash)
+	if err != nil {
+		return nil, err
+	}
+	if previous != nil {
 		var ids []int64
 		err = json.Unmarshal(previous, &ids)
 		return ids, err
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
 	}
 	registry, revision, err := readGiftRegistry(tx)
 	if err != nil {

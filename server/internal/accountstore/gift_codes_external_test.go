@@ -139,6 +139,13 @@ func TestGiftCodeConcurrentClaimAndFailedSaveAreAtomic(t *testing.T) {
 	if _, code, err = accounts.PrepareGiftCode(user, "ROLL-BACK", now.Add(8*time.Second)); err != nil || code != 3 {
 		t.Fatal("duplicate was not rejected", code, err)
 	}
+	if _, err = sqlDB.Exec(`UPDATE cn_admin_action_receipt SET result_json=? WHERE operation_key=?`,
+		[]byte("[123,456]"), "gift-generate:"+generation.RequestKey); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.GenerateGiftCodes(generation); err == nil {
+		t.Fatal("generation retry trusted a damaged receipt")
+	}
 }
 
 func TestGiftPublicQuotaAndClaimScopes(t *testing.T) {

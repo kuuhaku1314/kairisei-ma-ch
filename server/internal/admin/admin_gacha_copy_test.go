@@ -30,6 +30,7 @@ func TestGachaCopyPreservesFreeAndGiftsAsIndependentUnpublishedRules(t *testing.
 	}
 	liveConfig := AdminGachaConfigFromProfile(source)
 	liveConfig.Price = 250
+	liveConfig.PlayCountMax = 15
 	loyaltyCard := source.CardIDs[0]
 	liveConfig.CardLoves = map[int]int{loyaltyCard: 5000}
 	liveConfig.RandomGifts = []gamestate.GachaRandomGiftRule{{FromPlay: 2, EmptyWeight: 1, Pool: []gamestate.WeightedReward{{Weight: 4, Reward: gamestate.Reward{Type: 4, Num: 19, CardSkillLevels: []int16{}}}}}}
@@ -83,6 +84,8 @@ func TestGachaCopyPreservesFreeAndGiftsAsIndependentUnpublishedRules(t *testing.
 	check(restarted)
 	cleared := AdminGachaConfigFromProfile(restarted.gachaBases[id])
 	cleared.CardLoves = nil
+	cleared.PlayCountMax = 0
+	cleared.RandomGifts = nil
 	if _, err := o.storage.WriteDocument("gacha-live:"+strconv.Itoa(id), 0, cleared, "gacha-live"); err != nil {
 		t.Fatal(err)
 	}
@@ -90,9 +93,13 @@ func TestGachaCopyPreservesFreeAndGiftsAsIndependentUnpublishedRules(t *testing.
 		t.Fatal(err)
 	}
 	config, err := restarted.effectiveGachaConfig(id)
-	if err != nil || len(config.CardLoves) != 0 || len(restarted.gachaConfigurations) != 2 ||
-		restarted.gachaConfigurations[1].Profile.GachaID != id || len(restarted.gachaConfigurations[1].Profile.CardLoves) != 0 {
-		t.Fatal("cleared published loyalty inherited the copied base", config.CardLoves, err)
+	if err != nil || len(restarted.gachaConfigurations) != 2 || restarted.gachaConfigurations[1].Profile.GachaID != id {
+		t.Fatal("published copy failed to reload", err)
+	}
+	reloaded := restarted.gachaConfigurations[1].Profile
+	if len(config.CardLoves) != 0 || config.PlayCountMax != 0 || len(config.RandomGifts) != 0 ||
+		len(reloaded.CardLoves) != 0 || reloaded.PlayCountMax != 0 || len(reloaded.RandomGifts) != 0 {
+		t.Fatal("cleared loyalty, draw limit or random gifts returned after reload")
 	}
 	p := o.gachaBases[source.GachaID]
 	p.Gifts[0].Rewards[0].Num = 100

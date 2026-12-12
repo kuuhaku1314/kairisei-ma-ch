@@ -28,7 +28,7 @@ func (a *API) storyTeamBattleStart(writer http.ResponseWriter, request *http.Req
 
 func (a *API) storyTeamBattleEnd(writer http.ResponseWriter, _ *http.Request) {
 	if cached := a.account.QuestStoryResponse(); len(cached) > 0 {
-		a.writeProtocol(writer, cached)
+		a.writeCachedRewardResult(writer, cached)
 		return
 	}
 	result, err := a.account.EndQuestStory()

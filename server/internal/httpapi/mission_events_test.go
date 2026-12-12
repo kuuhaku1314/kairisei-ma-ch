@@ -139,10 +139,17 @@ func TestExploreMissionDeltasShareCommitAndDoNotReplay(t *testing.T) {
 			t.Fatal("increment or completion status differs from the committed event", info)
 		}
 	}
+	// A reconnect can replay the last result after another transaction.
+	durable.User.Gold += 123
+	router.Invalidate(state.User.UserID)
 	response = request()
 	lines = strings.Split(response.Body.String(), "\n")
 	if response.Code != http.StatusOK || json.Unmarshal([]byte(lines[0]), &common) != nil || len(common.Missions) != 0 || saves != 1 {
 		t.Fatal("cached result repeated a mission event or sent the whole mission list", response.Body.String())
+	}
+	var replay struct{ User struct{ Gold int } }
+	if len(lines) < 2 || json.Unmarshal([]byte(lines[1]), &replay) != nil || replay.User.Gold != durable.User.Gold {
+		t.Fatalf("exploration replay returned stale gold: got %d, want %d", replay.User.Gold, durable.User.Gold)
 	}
 	reloaded, err := game.New(durable)
 	if err != nil || len(reloaded.TakeMissionUpdates()) != 0 || len(reloaded.MissionInfos(false)) != 3 {

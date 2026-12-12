@@ -447,6 +447,20 @@ func TestOperatorGachaPoolLifecycle(t *testing.T) {
 	if code, _ := call("/api/gacha-pools/60300002/delete", map[string]any{"expected_revision": operations.customGachaRevision}); code != 200 {
 		t.Fatal("recycle before purge", code)
 	}
+	// A deleted pool can survive a restart without its cover. Restoring it
+	// must not turn the missing asset into a startup failure.
+	coverDir, deletedRevision := admin.gachaCoverDir, operations.customGachaRevision
+	admin.gachaCoverDir = t.TempDir()
+	if code, _ := call("/api/gacha-pools/60300002/restore", map[string]any{"expected_revision": deletedRevision}); code != 400 {
+		t.Fatalf("restored a published pool without its cover: %d", code)
+	}
+	admin.gachaCoverDir = coverDir
+	if code, result := call("/api/gacha-pools/60300002/restore", map[string]any{"expected_revision": deletedRevision}); code != 200 {
+		t.Fatalf("restore after returning cover: %d %v", code, result)
+	}
+	if code, _ := call("/api/gacha-pools/60300002/delete", map[string]any{"expected_revision": operations.customGachaRevision}); code != 200 {
+		t.Fatal("recycle restored pool before purge", code)
+	}
 	preview, err := admin.purgeGacha(context.Background(), 60300002, "")
 	if err != nil || preview.Accounts != 1 || len(preview.GachaIDs) != 3 {
 		t.Fatalf("purge preview %+v %v", preview, err)

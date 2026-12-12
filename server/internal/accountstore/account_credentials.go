@@ -230,7 +230,7 @@ func writeCredentialsTransaction(tx *sql.Tx, userID int, name string, salt, hash
 }
 
 func (accounts *Accounts) LoginAccount(name, password string) (AccountBinding, error) {
-	identity, _, err := accounts.authenticateAccount(name, password)
+	identity, expected, err := accounts.authenticateAccount(name, password)
 	if err != nil {
 		return AccountBinding{}, err
 	}
@@ -239,7 +239,15 @@ func (accounts *Accounts) LoginAccount(name, password string) (AccountBinding, e
 		return AccountBinding{}, err
 	}
 	var until sql.NullInt64
-	err = db.QueryRow(`SELECT login_block_until_unix FROM cn_local_account WHERE user_id = ?`, identity.UserID).Scan(&until)
+	// The binding may have changed while the password was being derived.
+	// Check it alongside the login block before returning the character UUID.
+	err = db.QueryRow(`SELECT a.login_block_until_unix FROM cn_local_account a
+		JOIN cn_account_credentials c ON c.user_id = a.user_id
+		WHERE a.user_id = ? AND c.username = ? AND c.password_hash = ?`,
+		identity.UserID, identity.Username, expected).Scan(&until)
+	if errors.Is(err, sql.ErrNoRows) {
+		return AccountBinding{}, errAccountCredentials
+	}
 	if err != nil {
 		return AccountBinding{}, err
 	}

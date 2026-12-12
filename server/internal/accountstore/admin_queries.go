@@ -131,9 +131,17 @@ func (storage *Database) ActionReceipt(key string, userID int, requestSHA string
 	if err != nil {
 		return nil, err
 	}
+	return readActionReceipt(db, key, userID, requestSHA)
+}
+
+type rowQuerier interface {
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+func readActionReceipt(q rowQuerier, key string, userID int, requestSHA string) (json.RawMessage, error) {
 	var content []byte
 	var recordedRequest, recordedResult string
-	err = db.QueryRow(`SELECT request_sha256,result_json,result_sha256 FROM cn_admin_action_receipt WHERE operation_key=? AND user_id=?`, key, userID).Scan(&recordedRequest, &content, &recordedResult)
+	err := q.QueryRow(`SELECT request_sha256,result_json,result_sha256 FROM cn_admin_action_receipt WHERE operation_key=? AND user_id=?`, key, userID).Scan(&recordedRequest, &content, &recordedResult)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -187,10 +195,6 @@ type AccountFilter struct {
 }
 
 func (accounts *Accounts) QueryFilteredAccounts(filter AccountFilter, limit, offset int, ids ...int) ([]AccountListItem, int, error) {
-	db, err := accounts.storage.OpenRead()
-	if err != nil {
-		return nil, 0, err
-	}
 	// The compact public projection has the display name; never read inventory
 	// snapshots to render a list. SQLite parameters keep searches literal.
 	from := ` FROM cn_local_account a
@@ -264,8 +268,13 @@ func (accounts *Accounts) QueryFilteredAccounts(filter AccountFilter, limit, off
 			args = append(args, id)
 		}
 	}
+	tx, err := accounts.storage.beginReadSnapshot()
+	if err != nil {
+		return nil, 0, err
+	}
+	defer tx.Rollback()
 	var total int
-	if err := db.QueryRow(`SELECT count(*)`+from+where, args...).Scan(&total); err != nil {
+	if err := tx.QueryRow(`SELECT count(*)`+from+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	order := "a.user_id"
@@ -287,7 +296,7 @@ func (accounts *Accounts) QueryFilteredAccounts(filter AccountFilter, limit, off
 		query += ` LIMIT ? OFFSET ?`
 		args = append(args, limit, offset)
 	}
-	rows, err := db.Query(query, args...)
+	rows, err := tx.Query(query, args...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -413,19 +422,20 @@ func (accounts *Accounts) AuditRecords(q, op string, limit, offset int) ([]Audit
 }
 
 func (accounts *Accounts) QueryAuditRecords(filter AuditFilter, limit, offset int) ([]AuditRecord, int, error) {
-	database, err := accounts.storage.OpenRead()
+	tx, err := accounts.storage.beginReadSnapshot()
 	if err != nil {
 		return nil, 0, err
 	}
+	defer tx.Rollback()
 	q, op := filter.Search, filter.Operation
 	where := ` WHERE (?='' OR operation=?) AND (?='' OR instr(lower(target||' '||operation||' '||CAST(payload_json AS TEXT)),lower(?))>0)` +
 		` AND (?='' OR julianday(created_utc)>=julianday(?)) AND (?='' OR julianday(created_utc)<julianday(?))`
 	args := []any{op, op, q, q, filter.After, filter.After, filter.Before, filter.Before}
 	var total int
-	if err := database.QueryRow(`SELECT count(*) FROM cn_admin_audit`+where, args...).Scan(&total); err != nil {
+	if err := tx.QueryRow(`SELECT count(*) FROM cn_admin_audit`+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := database.Query(
+	rows, err := tx.Query(
 		`SELECT audit_id, created_utc, operation, target, payload_json, payload_sha256
 		 FROM cn_admin_audit`+where+` ORDER BY audit_id DESC LIMIT ? OFFSET ?`, append(args, limit, offset)...,
 	)
@@ -490,10 +500,11 @@ type DocumentSummary struct {
 // ListBatchDocuments lists batch documents whose payload carries "title" and "user_ids".
 // search matches the key or title literally; unfinished keeps batches with fewer receipts than recipients.
 func (storage *Database) ListBatchDocuments(prefix, search string, unfinished bool, limit, offset int) ([]DocumentSummary, int, error) {
-	db, err := storage.OpenRead()
+	tx, err := storage.beginReadSnapshot()
 	if err != nil {
 		return nil, 0, err
 	}
+	defer tx.Rollback()
 	receipts := `(SELECT count(*) FROM cn_admin_action_receipt WHERE operation_key=op.operation_key)`
 	where := ` WHERE operation_key LIKE ?`
 	args := []any{prefix + "%"}
@@ -505,10 +516,10 @@ func (storage *Database) ListBatchDocuments(prefix, search string, unfinished bo
 		where += ` AND ` + receipts + `<COALESCE(json_array_length(CAST(payload_json AS TEXT),'$.user_ids'),0)`
 	}
 	var total int
-	if err := db.QueryRow(`SELECT count(*) FROM cn_global_operation op`+where, args...).Scan(&total); err != nil {
+	if err := tx.QueryRow(`SELECT count(*) FROM cn_global_operation op`+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := db.Query(`SELECT operation_key,updated_utc,payload_json,`+receipts+`
+	rows, err := tx.Query(`SELECT operation_key,updated_utc,payload_json,`+receipts+`
   FROM cn_global_operation op`+where+` ORDER BY updated_utc DESC LIMIT ? OFFSET ?`, append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, err

@@ -138,7 +138,7 @@ func (s *Account) gachaSinglePaymentRankLocked(gacha gamestate.GachaProfile, now
 	switch gacha.PayType {
 	case 4:
 		item := s.items[gacha.PayTypeID]
-		if item.Num >= gacha.Price && (item.LimitTime <= 0 || now < int64(item.LimitTime)) {
+		if item.Num >= gacha.Price && !itemExpiredAt(item, now) {
 			return 1
 		}
 		return 8
@@ -418,7 +418,7 @@ func (s *Account) PlayItemGacha(itemID int, playCount int) (itemGachaPlayResult,
 	if !owned || item.Num < playCount {
 		return itemGachaPlayResult{}, ErrInsufficientMaterials
 	}
-	if item.LimitTime > 0 && time.Now().Unix() >= int64(item.LimitTime) {
+	if itemExpiredAt(item, time.Now().Unix()) {
 		return itemGachaPlayResult{}, ErrItemExpired
 	}
 	definition, exists := s.itemDefinitions[itemID]
@@ -529,7 +529,7 @@ func (s *Account) PlayGacha(
 		}
 	case 4:
 		paidItem = s.items[gacha.PayTypeID]
-		if paidItem.Num < paymentCost || (paidItem.LimitTime > 0 && time.Now().Unix() >= int64(paidItem.LimitTime)) {
+		if paidItem.Num < paymentCost || itemExpiredAt(paidItem, time.Now().Unix()) {
 			return gachaPlayResult{}, ErrInsufficientMaterials
 		}
 	case 6:

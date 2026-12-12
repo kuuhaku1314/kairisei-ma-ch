@@ -355,6 +355,19 @@ func (admin *API) changeCustomGachaDeletion(w http.ResponseWriter, r *http.Reque
 		WriteAdminError(w, 500, err.Error())
 		return
 	}
+	if !deleted {
+		// Restoring a previously open pool exposes its live variants immediately.
+		for _, config := range nextConfigs {
+			if config.Profile.GroupID != pool.GroupID {
+				continue
+			}
+			if err := admin.validateStoredGacha(config); err != nil {
+				setGroup(true)
+				WriteAdminError(w, 400, err.Error())
+				return
+			}
+		}
+	}
 	doc, err := o.writeDocument(customGachaKey, o.customGachaRevision, o.customGachaDocument())
 	if err != nil {
 		setGroup(!deleted)

@@ -63,6 +63,34 @@ func TestExchangeConfigurationPreservesCountsAndChargesDisplayedPrice(t *testing
 	}
 }
 
+func TestTradeShopBatchUsesPostPaymentCapacityAndRestoresFailedCharge(t *testing.T) {
+	s := &Account{onboarding: completedTestOnboarding(),
+		items:              map[int]gamestate.Item{10: {ItemID: 10, Num: 10}},
+		itemDefinitions:    map[int]gamestate.ItemDefinition{10: {ItemID: 10, MaxOwned: 10}},
+		tradeShopPurchases: map[int]int{},
+	}
+	lineup := gamestate.TradeShopLineupProfile{LineupID: 2, StockNum: -1,
+		Prices:  []gamestate.TradeShopPointProfile{{Type: 4, ID: 10, Num: 3}},
+		Rewards: []gamestate.Reward{{Type: 8, RewardTypeID: 10, Num: 2, CardSkillLevels: []int16{}}},
+	}
+	s.ApplyTradeShopConfiguration([]gamestate.TradeShopProfile{{TradeShopID: 1, Lineups: []gamestate.TradeShopLineupProfile{lineup}}})
+	if _, err := s.BuyTradeShop(2, 2, nil); err != nil || s.items[10].Num != 8 || s.tradeShopPurchases[2] != 2 {
+		t.Errorf("batch exchange: balance=%d purchases=%d err=%v", s.items[10].Num, s.tradeShopPurchases[2], err)
+	}
+
+	// The reward fits, but the card cannot be prepared without its experience table.
+	before := s.items[10]
+	s.cardMax, s.nextUniqueID = 10, 1
+	s.cardTemplates = map[int]CardInfo{7: {CardID: 7, LevelMax: 2}}
+	s.cardDefinitions = map[int]gamestate.Card{7: {CardID: 7, LevelMax: 2, FameMax: 10}}
+	lineup.LineupID = 3
+	lineup.Rewards = []gamestate.Reward{GachaCardReward(7)}
+	s.ApplyTradeShopConfiguration([]gamestate.TradeShopProfile{{TradeShopID: 1, Lineups: []gamestate.TradeShopLineupProfile{lineup}}})
+	if _, err := s.BuyTradeShop(3, 2, nil); err == nil || s.items[10] != before || s.tradeShopPurchases[3] != 0 || len(s.cards) != 0 {
+		t.Fatalf("failed grant: balance=%d purchases=%d cards=%d err=%v", s.items[10].Num, s.tradeShopPurchases[3], len(s.cards), err)
+	}
+}
+
 func TestContentCatalogKeepsProgressWhenMovingGroups(t *testing.T) {
 	account := json.RawMessage(`{"9":[],"10":[{"10":[{"0":7,"10":2,"12":[]}]}],"11":[],"12":[]}`)
 	catalog := json.RawMessage(`{"9":[{"10":[{"0":7,"10":0,"12":[{"0":99}]}]}],"10":[],"11":[],"12":[]}`)

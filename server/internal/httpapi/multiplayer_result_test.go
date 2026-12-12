@@ -299,6 +299,10 @@ func TestMultiplayerCompletionSeparatesFallbackIDsFromAccountRelationships(t *te
 		s := testAccount(t, func(state *gamestate.State) {
 			state.User.UserID = claimant
 			state.User.Name = "SettlementPlayer"
+			state.MissionDefinitions = map[int]gamestate.MissionDefinition{
+				1: {MissionID: 1, Published: true, Title: "两人组队", Rule: &gamestate.MissionRule{Event: gamestate.MissionQuestClear, MinPlayers: 2, Target: 1}},
+				2: {MissionID: 2, Published: true, Title: "三人组队", Rule: &gamestate.MissionRule{Event: gamestate.MissionQuestClear, MinPlayers: 3, Target: 1}},
+			}
 			state.User.Gold, state.User.FriendPoint, state.User.BP, state.User.BPMax = 0, 0, 100, 100
 			state.BattlePoint.RecoverySeconds = 180
 			state.TeamBattleSolo = json.RawMessage(`{"9":[],"10":[{"0":300101,"9":0,"10":[{"0":30010102,"5":15,"10":0,"half_bp":8}]}],"11":[],"12":[]}`)
@@ -318,6 +322,9 @@ func TestMultiplayerCompletionSeparatesFallbackIDsFromAccountRelationships(t *te
 		}
 		if s.GoldState() != 21 || s.FriendPointState() != 20 {
 			t.Fatalf("human friendship or existing AI reward semantics changed: gold=%d fp=%d", s.GoldState(), s.FriendPointState())
+		}
+		if missions := s.MissionInfos(false); len(missions) != 2 || missions[0].State != 1 || missions[1].ProgressNow != 0 {
+			t.Fatalf("expected two players despite equipped buddies and two fallback decks: %+v", missions)
 		}
 		relations, err := accounts.FriendPointAccountStates(claimant, []int{host, peer})
 		if err != nil {

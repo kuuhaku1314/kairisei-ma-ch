@@ -26,7 +26,7 @@ import (
 	"kairisei.local/server/internal/netstats"
 )
 
-const serverVersion = "2.0.4"
+const serverVersion = "2.0.5"
 
 type options struct {
 	showVersion       bool

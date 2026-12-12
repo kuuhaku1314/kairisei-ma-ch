@@ -84,14 +84,19 @@ func AdminGachaConfigFromProfile(profile gamestate.GachaProfile) AdminGachaConfi
 }
 
 func gachaConfigFromDocument(base gamestate.GachaProfile, doc accountstore.Document) (AdminGachaConfig, error) {
-	config := AdminGachaConfigFromProfile(base)
 	if doc.Revision == 0 {
-		return config, nil
+		return AdminGachaConfigFromProfile(base), nil
 	}
-	// The published loyalty map replaces the base map, including when empty.
-	config.CardLoves = nil
-	err := json.Unmarshal(doc.Payload, &config)
-	return config, err
+	// Live documents replace editable values. In particular, omitted zero
+	// limits, gifts and per-card maps must stay cleared after a restart.
+	config := AdminGachaConfig{CategoryNum: base.CategoryNum}
+	if err := json.Unmarshal(doc.Payload, &config); err != nil {
+		return AdminGachaConfig{}, err
+	}
+	if config.PayType == 0 {
+		config.PayType, config.PayTypeID = base.PayType, base.PayTypeID
+	}
+	return config, nil
 }
 
 func applyGachaPayment(base *gamestate.GachaProfile, config AdminGachaConfig) {
@@ -251,19 +256,22 @@ func (admin *API) validateStoredGachas() error {
 			// A retained tombstone must not prevent starting the server.
 			continue
 		}
-		edit := AdminGachaConfigFromProfile(config.Profile)
-		edit.StartUnix, edit.EndUnix = config.StartUnix, config.EndUnix
-		edit.PayType, edit.PayTypeID = config.Profile.PayType, config.Profile.PayTypeID
-		if base := admin.operations.gachaBases[edit.GachaID]; config.Profile.CategoryNum != base.CategoryNum {
-			edit.CategoryNum = config.Profile.CategoryNum
-		}
-		preview, err := admin.validateGachaConfig(edit)
-		if err != nil {
+		if err := admin.validateStoredGacha(config); err != nil {
 			return err
 		}
-		if !preview["publishable"].(bool) {
-			return errors.New("published gacha card resources are unavailable")
-		}
+	}
+	return nil
+}
+
+func (admin *API) validateStoredGacha(config game.GachaConfiguration) error {
+	edit := AdminGachaConfigFromProfile(config.Profile)
+	edit.StartUnix, edit.EndUnix = config.StartUnix, config.EndUnix
+	preview, err := admin.validateGachaConfig(edit)
+	if err != nil {
+		return err
+	}
+	if !preview["publishable"].(bool) {
+		return errors.New("已发布卡池的卡牌资源不可用")
 	}
 	return nil
 }

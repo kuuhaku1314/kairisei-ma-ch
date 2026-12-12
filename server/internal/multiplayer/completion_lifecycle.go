@@ -32,11 +32,11 @@ func (s *Server) scheduleCompletionRetry(roomID int64) {
 		defer s.workers.Done()
 		session := s.hub.lockRoomSession(roomID)
 		defer session.Unlock()
-		if session.room != current || current.closing {
+		if session.room != current {
 			return
 		}
 		current.completionRetry = nil
-		if current.completionDone != nil {
+		if current.closing || current.completionDone != nil {
 			return
 		}
 		if !current.pendingCompletion.expiresAt.After(time.Now()) {

@@ -212,18 +212,11 @@ func TestRecoveryCompletionDuringHandshakeAndTerminalRetry(t *testing.T) {
 	r.engineBattleEnd = 1
 	c, _ := recoveryConnect(t, s, "original-token")
 	// Simulate the completion boundary after ComebackResult but before Ready.
-	session := s.hub.lockRoomSession(123)
-	completed, err := freezeRoomCompletion(r, time.Now())
+	err := completeBattle(s.hub.lockRoomSession(123), r, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	completed.session = session.owner
-	s.hub.mu.Lock()
-	delete(s.hub.rooms, 123)
-	s.hub.completed[123] = completed
-	s.hub.mu.Unlock()
-	session.room = nil
-	session.Unlock()
+	completed := s.hub.completed[123]
 	if err = c.handleReadyToComeback(""); err != nil {
 		t.Fatal(err)
 	}
@@ -243,6 +236,28 @@ func TestRecoveryCompletionDuringHandshakeAndTerminalRetry(t *testing.T) {
 	}
 	if !next.recoveryApplied || completed.comebackTokens[1] != "" {
 		t.Fatal("terminal apply did not finish recovery")
+	}
+}
+
+func TestRecoveryAbandonedDuringCompletion(t *testing.T) {
+	r, s, _ := recoveryFixture(t, false)
+	r.engine, r.Members = wonRoomBattle(t)
+	r.engineBattleEnd = 1
+	// Account work runs outside the room lock. A player may opt out of
+	// reconnect while the result transaction is still being committed.
+	s.hub.completionCommit = func(CompletedBattle, time.Time) error {
+		s.hub.AbandonRecoveryFor(1001, 123)
+		return nil
+	}
+	if err := completeBattle(s.hub.lockRoomSession(123), r, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.hub.SettlementFor(123, 1001); err != nil {
+		t.Fatal("abandoning recovery changed the frozen settlement", err)
+	}
+	_, output := recoveryConnect(t, s, "original-token")
+	if !strings.Contains(output.output.String(), "ComebackResult{\n-1,") {
+		t.Fatal("publishing the result restored a revoked recovery credential")
 	}
 }
 

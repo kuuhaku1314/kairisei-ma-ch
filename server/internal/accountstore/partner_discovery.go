@@ -2,6 +2,7 @@ package accountstore
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -101,6 +102,10 @@ func (accounts *Accounts) queryPartnerRelations(userID int, query string, argume
 	if err != nil {
 		return nil, fmt.Errorf("query CN partner accounts: %w", err)
 	}
+	return scanPartnerRelations(rows)
+}
+
+func scanPartnerRelations(rows *sql.Rows) ([]game.FriendPointAccountRelation, error) {
 	defer rows.Close()
 	result := make([]game.FriendPointAccountRelation, 0)
 	for rows.Next() {

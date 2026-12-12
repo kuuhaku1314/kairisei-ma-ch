@@ -31,6 +31,14 @@ func TestRecoveryItemFunctions(t *testing.T) {
 			}
 		})
 	}
+	t.Run("expired potion leaves inventory and stamina unchanged", func(t *testing.T) {
+		s := &Account{onboarding: completedTestOnboarding(), bp: 20, bpMax: 87, bpRecoveryInterval: time.Hour,
+			items:           map[int]gamestate.Item{1002: {ItemID: 1002, Num: 1, LimitTime: int(time.Now().Unix()) - 1}},
+			itemDefinitions: map[int]gamestate.ItemDefinition{1002: {ItemID: 1002, Function: "BP_HEAL_30"}}}
+		if _, err := s.UseItem(1002); !errors.Is(err, ErrItemExpired) || s.items[1002].Num != 1 || s.bp != 20 {
+			t.Fatalf("expired potion: item=%+v BP=%d err=%v", s.items[1002], s.bp, err)
+		}
+	})
 	t.Run("overflow pauses recovery and full rejects another item", func(t *testing.T) {
 		s := &Account{onboarding: completedTestOnboarding(), bp: 80, bpMax: 87, ap: 3, apMax: 3, bpRecoveryInterval: time.Hour,
 			items: map[int]gamestate.Item{1002: {ItemID: 1002, Num: 2}}, itemDefinitions: map[int]gamestate.ItemDefinition{1002: {ItemID: 1002, Function: "BP_HEAL_30"}}}

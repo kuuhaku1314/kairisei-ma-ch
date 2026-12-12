@@ -297,6 +297,15 @@ func (storage *Database) OpenRead() (*sql.DB, error) {
 	return storage.openPool(true)
 }
 
+// Keep related queries (for example a count and its page) on one WAL snapshot.
+func (storage *Database) beginReadSnapshot() (*sql.Tx, error) {
+	db, err := storage.OpenRead()
+	if err != nil {
+		return nil, err
+	}
+	return db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+}
+
 func (storage *Database) openPool(readOnly bool) (*sql.DB, error) {
 	storage.poolMu.Lock()
 	defer storage.poolMu.Unlock()

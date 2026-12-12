@@ -16,7 +16,7 @@ func towerFloorAccessible(progress gamestate.TowerQuestProgress, floor int) bool
 // consume the same floor-owned price inside their account transaction.
 func (s *Account) spendTowerFloorEntryLocked(floor gamestate.TowerQuestFloorProfile, now time.Time) (bool, error) {
 	item := s.items[floor.ItemID]
-	if floor.ItemUse > 0 && (item.Num < floor.ItemUse || item.LimitTime > 0 && now.Unix() >= int64(item.LimitTime)) {
+	if floor.ItemUse > 0 && (item.Num < floor.ItemUse || itemExpiredAt(item, now.Unix())) {
 		return false, errors.New("tower entry item is insufficient")
 	}
 	if s.bp < floor.BPUse {

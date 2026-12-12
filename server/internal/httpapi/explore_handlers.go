@@ -74,7 +74,7 @@ func (a *API) exploreEnd(writer http.ResponseWriter, request *http.Request) {
 	defer a.clientResultMu.Unlock()
 	if !a.account.ExploreIsActive() {
 		if cached, exists := a.account.ExploreResultReceipt(); exists {
-			a.writeProtocol(writer, cached)
+			a.writeCachedRewardResult(writer, cached)
 			return
 		}
 	}

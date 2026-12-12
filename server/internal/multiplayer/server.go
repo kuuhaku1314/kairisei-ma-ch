@@ -430,6 +430,9 @@ func (c *clientConn) handleAIRoomCreate(payload string) error {
 }
 
 func (c *clientConn) handleCreateRequest(payload string, responseMethod string, autoStart bool) error {
+	if c.roomID != 0 {
+		return c.writeRoomRequestRejected(responseMethod, errors.New("connection already belongs to a room"))
+	}
 	fields := splitCSV(payload)
 	if len(fields) != 12 {
 		return c.writeRoomRequestRejected(responseMethod, fmt.Errorf("RoomCreateRequest has %d fields", len(fields)))
@@ -626,6 +629,9 @@ func (c *clientConn) handleCreateRequest(payload string, responseMethod string, 
 }
 
 func (c *clientConn) handleEnter(payload string) error {
+	if c.roomID != 0 {
+		return c.writeRoomRequestRejected("RoomEnterRequestResult", errors.New("connection already belongs to a room"))
+	}
 	fields := splitCSV(payload)
 	if len(fields) != 7 {
 		return c.writeRoomRequestRejected("RoomEnterRequestResult", fmt.Errorf("RoomEnterRequest has %d fields", len(fields)))
@@ -1383,14 +1389,22 @@ func completeBattle(session *lockedRoomSession, current *room, now time.Time) er
 		current.completionRetry.Stop()
 		current.completionRetry = nil
 	}
+	// Only reward eligibility is frozen before the account transaction.
+	// Recovery can be revoked or rotated while the commit is pending.
+	completed.comebackTokens = maps.Clone(current.comebackTokens)
 	completed.pendingComebackTokens = maps.Clone(current.pendingComebackTokens)
+	completed.disconnectedUntil = maps.Clone(current.disconnectedUntil)
 	completed.terminalExpiresAt = time.Now().Add(comebackLifetime)
 	completed.comebackConnections = make(map[int]*clientConn, len(current.connections))
 	for memberType, connection := range current.connections {
+		if connection.retired {
+			delete(completed.comebackTokens, memberType)
+			delete(completed.pendingComebackTokens, memberType)
+			continue
+		}
 		completed.comebackConnections[memberType] = connection
 		connection.setFinishingDeadline(completed.terminalExpiresAt)
-		if token := current.comebackTokens[memberType]; token != "" {
-			completed.comebackTokens[memberType] = token
+		if completed.comebackTokens[memberType] != "" {
 			completed.disconnectedUntil[memberType] = completed.terminalExpiresAt
 		}
 	}
@@ -1405,9 +1419,6 @@ func completeBattle(session *lockedRoomSession, current *room, now time.Time) er
 func freezeRoomCompletion(current *room, now time.Time) (*completedBattle, error) {
 	onlineUserIDs := make([]int, 0, len(current.connections))
 	eligible := make(map[int]struct{}, len(current.connections))
-	completedTokens := make(map[int]string)
-	completedDeadlines := make(map[int]time.Time)
-	completedConnections := make(map[int]*clientConn)
 	for memberType := 1; memberType <= maxRoomMembers; memberType++ {
 		connection := current.connections[memberType]
 		if connection == nil || connection.retired || connection.userID <= 0 {
@@ -1418,14 +1429,6 @@ func freezeRoomCompletion(current *room, now time.Time) (*completedBattle, error
 		}
 		onlineUserIDs = append(onlineUserIDs, connection.userID)
 		eligible[connection.userID] = struct{}{}
-		completedConnections[memberType] = connection
-		// Completion is committed before terminal frames are written. Retain
-		// active peers too: a final-frame disconnect still needs RoomComeback.
-		// The live connection prevents another socket from taking this slot.
-		if token := current.comebackTokens[memberType]; token != "" {
-			completedTokens[memberType] = token
-			completedDeadlines[memberType] = now.Add(comebackLifetime)
-		}
 	}
 	for _, member := range current.Members {
 		if member.UserID <= 0 {
@@ -1441,8 +1444,6 @@ func freezeRoomCompletion(current *room, now time.Time) (*completedBattle, error
 		}
 		onlineUserIDs = append(onlineUserIDs, member.UserID)
 		eligible[member.UserID] = struct{}{}
-		completedTokens[member.MemberType] = token
-		completedDeadlines[member.MemberType] = deadline
 	}
 	if len(eligible) == 0 {
 		return nil, errors.New("completed battle has no connected account")
@@ -1489,8 +1490,7 @@ func freezeRoomCompletion(current *room, now time.Time) (*completedBattle, error
 	}
 	return &completedBattle{
 		session: current.session, CompletedBattle: projection, expiresAt: expiresAt,
-		comebackTokens: completedTokens, disconnectedUntil: completedDeadlines,
-		comebackConnections: completedConnections, terminalEngine: current.engine,
+		terminalEngine:        current.engine,
 		terminalBattleEndType: current.engineBattleEnd,
 	}, nil
 }

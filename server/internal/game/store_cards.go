@@ -260,7 +260,8 @@ func (s *Account) LoveUpCard(baseUniqueID int64, uses []LoveUpItemUse) (cardLove
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.refreshCardFameTrainingLocked(time.Now())
+	now := time.Now()
+	s.refreshCardFameTrainingLocked(now)
 
 	cardIndex := cardIndexByUniqueID(s.cards, baseUniqueID)
 	if cardIndex < 0 {
@@ -288,6 +289,9 @@ func (s *Account) LoveUpCard(baseUniqueID int64, uses []LoveUpItemUse) (cardLove
 		item, owned := s.items[use.ItemID]
 		if !owned || use.Num > item.Num {
 			return cardLoveUpResult{}, ErrInsufficientMaterials
+		}
+		if itemExpiredAt(item, now.Unix()) {
+			return cardLoveUpResult{}, ErrItemExpired
 		}
 		if !known || definition.ItemType != "LOVE_UP" ||
 			(definition.Function != "LOVEUP_NORMAL" && definition.Function != "LOVEUP_ALL") ||
@@ -595,7 +599,8 @@ func (s *Account) EvolveCard(
 ) (CardInfo, int, []DeckInfo, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.refreshCardFameTrainingLocked(time.Now())
+	now := time.Now()
+	s.refreshCardFameTrainingLocked(now)
 	baseIndex := cardIndexByUniqueID(s.cards, baseUniqueID)
 	if baseIndex < 0 {
 		return CardInfo{}, 0, nil, errors.New("unknown evolution base card")
@@ -672,8 +677,12 @@ func (s *Account) EvolveCard(
 	stackUses := make([]gamestate.CardStackUse, 0, len(uses))
 	for _, use := range uses {
 		if itemEvolution {
-			if s.items[use.id].Num < use.num {
+			item := s.items[use.id]
+			if item.Num < use.num {
 				return CardInfo{}, 0, nil, ErrInsufficientMaterials
+			}
+			if itemExpiredAt(item, now.Unix()) {
+				return CardInfo{}, 0, nil, ErrItemExpired
 			}
 		} else {
 			stackUses = append(stackUses, gamestate.CardStackUse{CardID: use.id, Num: use.num})

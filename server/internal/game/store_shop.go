@@ -10,6 +10,10 @@ import (
 	"kairisei.local/server/internal/gamestate"
 )
 
+func itemExpiredAt(item gamestate.Item, unix int64) bool {
+	return item.LimitTime > 0 && unix >= int64(item.LimitTime)
+}
+
 func (s *Account) ItemState() []gamestate.Item {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -266,39 +270,39 @@ func (s *Account) ExchangeItem(itemID int, changeSets int) (itemExchangeResult, 
 	if !published || profile.IsAppearEvent != 0 {
 		return itemExchangeResult{}, errors.New("item exchange is unavailable from official local data")
 	}
-	item, owned := s.items[itemID]
-	if !owned || item.Num <= 0 {
+	return s.exchangeItemLocked(itemID, profile.NeedNum, changeSets, profile.Reward)
+}
+
+// Each exchange has one price and one reward. Prepare the whole quantity as a
+// single grant so a failed card, sphere or buddy cannot leave a partial batch.
+func (s *Account) exchangeItemLocked(itemID, price, count int, reward gamestate.Reward) (itemExchangeResult, error) {
+	item := s.items[itemID]
+	if price <= 0 || count > item.Num/price {
 		return itemExchangeResult{}, ErrInsufficientMaterials
 	}
-	if item.LimitTime > 0 && time.Now().Unix() >= int64(item.LimitTime) {
+	if itemExpiredAt(item, time.Now().Unix()) {
 		return itemExchangeResult{}, ErrItemExpired
 	}
-	maximum := int(^uint(0) >> 1)
-	if profile.NeedNum > maximum/changeSets {
-		return itemExchangeResult{}, errors.New("item exchange cost overflows")
-	}
-	cost := profile.NeedNum * changeSets
-	if item.Num < cost {
-		return itemExchangeResult{}, ErrInsufficientMaterials
-	}
-	reward := cloneReward(profile.Reward)
-	if reward.Num <= 0 || reward.Num > maximum/changeSets {
+	if reward.Num <= 0 || reward.Num > math.MaxInt32/count {
 		return itemExchangeResult{}, errors.New("item exchange reward overflows")
 	}
-	reward.Num *= changeSets
+	reward.Num *= count
 	if err := s.validateLocalTradeRewardLocked(reward); err != nil {
 		return itemExchangeResult{}, err
 	}
-	if err := s.validateLocalTradeCapacityLocked(itemID, cost, reward); err != nil {
-		return itemExchangeResult{}, err
-	}
 
-	previousItem := item
-	item.Num -= cost
+	// The price and reward can refer to the same item. Check capacity against
+	// the paid balance and restore it on either validation or grant failure.
+	previous := item
+	item.Num -= price * count
 	s.items[itemID] = item
 	result := PresentReceiveResult{}
-	if err := s.applyLocalTradeRewardLocked(reward, &result); err != nil {
-		s.items[itemID] = previousItem
+	err := s.validateRewardBatchCapacityLocked([]gamestate.Reward{reward})
+	if err == nil {
+		err = s.applyRewardLocked(reward, &result)
+	}
+	if err != nil {
+		s.items[itemID] = previous
 		return itemExchangeResult{}, err
 	}
 	return itemExchangeResult{Item: s.items[itemID], Reward: result}, nil
@@ -345,63 +349,6 @@ func (s *Account) validateLocalTradeRewardLocked(reward gamestate.Reward) error 
 	return nil
 }
 
-func (s *Account) validateLocalTradeCapacityLocked(itemID int, cost int, reward gamestate.Reward) error {
-	maximum := int(^uint(0) >> 1)
-	switch reward.Type {
-	case 4:
-		if s.gold > maximum-reward.Num {
-			return errors.New("local trade gold reward overflows")
-		}
-	case 6:
-		if reward.Num > s.cardMax-len(s.cards) {
-			return ErrCardCapacity
-		}
-	case 8:
-		owned := s.items[reward.RewardTypeID].Num
-		if reward.RewardTypeID == itemID {
-			owned -= cost
-		}
-		definition := s.itemDefinitions[reward.RewardTypeID]
-		if owned < 0 || reward.Num > definition.MaxOwned-owned {
-			return errItemCapacity
-		}
-	case 10:
-		if s.coinFree > maximum-reward.Num {
-			return errors.New("local trade crystal reward overflows")
-		}
-	case 13:
-		owned := 0
-		for _, stack := range s.stackCards {
-			if stack.CardID == reward.RewardTypeID {
-				owned = stack.Num
-				break
-			}
-		}
-		if owned < 0 || reward.Num > maximum-owned {
-			return errors.New("local trade stack-card reward overflows")
-		}
-	case 15:
-		if reward.Num > s.sphereMax-len(s.spheres) {
-			return ErrSphereCapacity
-		}
-		if s.nextSphereUniqueID <= 0 || int64(reward.Num) > int64(^uint64(0)>>1)-s.nextSphereUniqueID {
-			return errors.New("sphere unique ID space is exhausted")
-		}
-	case 19:
-		if reward.Num > s.buddyMax-len(s.buddies) {
-			return ErrBuddyCapacity
-		}
-		if s.nextBuddyUniqueID <= 0 || int64(reward.Num) > int64(^uint64(0)>>1)-s.nextBuddyUniqueID {
-			return errors.New("buddy unique ID space is exhausted")
-		}
-	}
-	return nil
-}
-
-func (s *Account) applyLocalTradeRewardLocked(reward gamestate.Reward, result *PresentReceiveResult) error {
-	return s.applyRewardLocked(reward, result)
-}
-
 type itemUseResult struct {
 	Item gamestate.Item
 	AP   apStatus
@@ -423,6 +370,9 @@ func (s *Account) UseItem(itemID int) (itemUseResult, error) {
 		return itemUseResult{}, errors.New("unknown item definition")
 	}
 	now := time.Now()
+	if itemExpiredAt(item, now.Unix()) {
+		return itemUseResult{}, ErrItemExpired
+	}
 	s.refreshAPLocked(now)
 	s.refreshBattlePointsLocked(now)
 	switch definition.Function {
@@ -625,27 +575,8 @@ func (s *Account) BuyEventShop(lineupID int) (eventShopBuyResult, error) {
 	if selected.StockNum > 0 && s.eventShopPurchases[lineupID] >= selected.StockNum {
 		return eventShopBuyResult{}, &BusinessError{-3702, "该商品兑换次数已用完。"}
 	}
-	pointItem, owned := s.items[pointItemID]
-	if !owned || pointItem.Num < selected.Price {
-		return eventShopBuyResult{}, ErrInsufficientMaterials
-	}
-	if pointItem.LimitTime > 0 && time.Now().Unix() >= int64(pointItem.LimitTime) {
-		return eventShopBuyResult{}, ErrItemExpired
-	}
-	reward := cloneReward(selected.Reward)
-	if err := s.validateLocalTradeRewardLocked(reward); err != nil {
-		return eventShopBuyResult{}, err
-	}
-	if err := s.validateLocalTradeCapacityLocked(pointItemID, selected.Price, reward); err != nil {
-		return eventShopBuyResult{}, err
-	}
-
-	previousPointItem := pointItem
-	pointItem.Num -= selected.Price
-	s.items[pointItemID] = pointItem
-	rewardResult := PresentReceiveResult{}
-	if err := s.applyLocalTradeRewardLocked(reward, &rewardResult); err != nil {
-		s.items[pointItemID] = previousPointItem
+	exchange, err := s.exchangeItemLocked(pointItemID, selected.Price, 1, selected.Reward)
+	if err != nil {
 		return eventShopBuyResult{}, err
 	}
 	s.eventShopPurchases[lineupID]++
@@ -654,7 +585,7 @@ func (s *Account) BuyEventShop(lineupID int) (eventShopBuyResult, error) {
 		return eventShopBuyResult{}, err
 	}
 	return eventShopBuyResult{
-		UseItem:    s.items[pointItemID],
+		UseItem:    exchange.Item,
 		LineupName: selected.Name,
 		Price:      selected.Price,
 		Shop:       shop,
@@ -691,53 +622,26 @@ func (s *Account) BuyTradeShop(lineupID int, num int, uniqueIDs []int64) (tradeS
 			break
 		}
 	}
-	if selected == nil || len(selected.Prices) != 1 || len(selected.Rewards) == 0 {
+	if selected == nil || len(selected.Prices) != 1 || len(selected.Rewards) != 1 {
 		return tradeShopBuyResult{}, &BusinessError{-6301, "该兑换商品已下架，请重新打开兑换所。"}
 	}
-	for _, reward := range selected.Rewards {
-		if gamestate.IsCollectionReward(reward.Type) && (num != 1 || s.ownsCollectionRewardLocked(reward)) {
-			return tradeShopBuyResult{}, &BusinessError{-6301, "该皮肤、对话、表情或称号已经拥有，或本次兑换数量不是1。"}
-		}
+	reward := selected.Rewards[0]
+	if gamestate.IsCollectionReward(reward.Type) && (num != 1 || s.ownsCollectionRewardLocked(reward)) {
+		return tradeShopBuyResult{}, &BusinessError{-6301, "该皮肤、对话、表情或称号已经拥有，或本次兑换数量不是1。"}
 	}
-	if selected.StockNum > 0 && s.tradeShopPurchases[lineupID]+num > selected.StockNum {
+	purchased := s.tradeShopPurchases[lineupID]
+	if selected.StockNum > 0 && num > selected.StockNum-purchased {
 		return tradeShopBuyResult{}, &BusinessError{-6301, "该商品兑换次数已用完。"}
+	}
+	if num > math.MaxInt-purchased {
+		return tradeShopBuyResult{}, errors.New("trade shop purchase count overflows")
 	}
 	price := selected.Prices[0]
 	if price.Type != 4 || price.ID <= 0 || price.Num <= 0 {
 		return tradeShopBuyResult{}, errors.New("unsupported trade shop price")
 	}
-	cost64 := int64(price.Num) * int64(num)
-	if cost64 <= 0 || cost64 > int64(^uint(0)>>1) {
-		return tradeShopBuyResult{}, errors.New("trade shop cost overflows")
-	}
-	pointItem, owned := s.items[price.ID]
-	if !owned || pointItem.Num < int(cost64) {
-		return tradeShopBuyResult{}, ErrInsufficientMaterials
-	}
-	if pointItem.LimitTime > 0 && time.Now().Unix() >= int64(pointItem.LimitTime) {
-		return tradeShopBuyResult{}, ErrItemExpired
-	}
-	rewards := make([]gamestate.Reward, 0, len(selected.Rewards)*num)
-	for count := 0; count < num; count++ {
-		for _, reward := range selected.Rewards {
-			cloned := cloneReward(reward)
-			if err := s.validateLocalTradeRewardLocked(cloned); err != nil {
-				return tradeShopBuyResult{}, err
-			}
-			rewards = append(rewards, cloned)
-		}
-	}
-	if err := s.validateRewardBatchCapacityLocked(rewards); err != nil {
+	if _, err := s.exchangeItemLocked(price.ID, price.Num, num, reward); err != nil {
 		return tradeShopBuyResult{}, err
-	}
-
-	pointItem.Num -= int(cost64)
-	s.items[price.ID] = pointItem
-	rewardResult := PresentReceiveResult{}
-	for _, reward := range rewards {
-		if err := s.applyLocalTradeRewardLocked(reward, &rewardResult); err != nil {
-			return tradeShopBuyResult{}, err
-		}
 	}
 	s.tradeShopPurchases[lineupID] += num
 	return tradeShopBuyResult{

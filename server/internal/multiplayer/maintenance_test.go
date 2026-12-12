@@ -91,7 +91,8 @@ func TestMaintenanceInterruptionWaitsForCommitAndDropsUnsettledRooms(t *testing.
 			current := &room{RoomSnapshot: RoomSnapshot{RoomID: 1, State: RoomStateBattle}, connections: map[int]*clientConn{1: peer}, engineBattleEnd: 1}
 			h.rooms[1] = current
 			h.rooms[2] = &room{RoomSnapshot: RoomSnapshot{RoomID: 2, State: RoomStateOpen}}
-			h.rooms[3] = &room{RoomSnapshot: RoomSnapshot{RoomID: 3, State: RoomStateBattle}}
+			recovering := &clientConn{server: s, conn: &sessionTestConn{}, roomID: 3, memberType: 1, userID: 1003, comebackPending: true}
+			h.rooms[3] = &room{RoomSnapshot: RoomSnapshot{RoomID: 3, State: RoomStateBattle}, connections: map[int]*clientConn{1: recovering}}
 			commitDone := make(chan error, 1)
 			go func() { commitDone <- completeBattle(h.lockRoomSession(1), current, time.Now()) }()
 			select {
@@ -109,8 +110,8 @@ func TestMaintenanceInterruptionWaitsForCommitAndDropsUnsettledRooms(t *testing.
 			if !errors.Is(err, context.DeadlineExceeded) {
 				t.Fatal("interruption did not wait for the transaction", err)
 			}
-			if h.rooms[1] != current {
-				t.Fatal("committing room removed")
+			if h.rooms[1] != current || current.closing {
+				t.Fatal("cancelled interruption removed or disabled the committing room")
 			}
 			release()
 			err = awaitSessionWork(t, commitDone)
@@ -132,7 +133,7 @@ func TestMaintenanceInterruptionWaitsForCommitAndDropsUnsettledRooms(t *testing.
 			peer.writeMu.Lock()
 			closed := peer.closed
 			peer.writeMu.Unlock()
-			if !closed {
+			if !closed || !recovering.closed {
 				t.Fatal("player connection was retained")
 			}
 		})

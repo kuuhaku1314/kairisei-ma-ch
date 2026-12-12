@@ -363,6 +363,15 @@ func TestBattlePendingCredentialsBoundedPerUserAcrossCreateAndEnter(t *testing.T
 	if _, ok := h.pending[latest.AuthToken]; ok {
 		t.Fatal("credential was not consumed")
 	}
+	// A delayed create request may carry another still-valid credential.
+	// The connection already belongs to the joined room until it closes.
+	create := issued[len(issued)-2]
+	if err := c.handleCreate(joinCSV(strconv.Itoa(c.userID), "1", "0", "", "2", "2", "0", "0", "0", create.AuthToken, create.Signature, "android")); err != nil {
+		t.Fatal(err)
+	}
+	if c.roomID != 1 || h.RoomCount() != 1 {
+		t.Fatal("a second handshake rebound the connection and stranded the original room")
+	}
 }
 
 func TestBattleRoomAuthenticationReturnsPendingSlot(t *testing.T) {

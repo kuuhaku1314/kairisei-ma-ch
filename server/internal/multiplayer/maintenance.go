@@ -53,11 +53,13 @@ func (h *Hub) InterruptRooms(ctx context.Context) (int, error) {
 	h.mu.RUnlock()
 	closed := 0
 	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return closed, err
+		}
 		for {
 			session := h.lockRoomSession(id)
 			var peers []*clientConn
 			if current := session.room; current != nil {
-				current.closing = true
 				done := current.completionDone
 				if done == nil {
 					done = current.startDone
@@ -66,13 +68,21 @@ func (h *Hub) InterruptRooms(ctx context.Context) (int, error) {
 					done = current.continueDone
 				}
 				if done != nil {
+					// Recheck cancellation and the transaction under the same lock.
+					// If the transaction finished first, finish closing this room.
+					// Otherwise leave its normal completion/retry path enabled.
+					if err := ctx.Err(); err != nil {
+						current.closing = false
+						session.Unlock()
+						return closed, err
+					}
+					current.closing = true
 					session.Unlock()
 					select {
 					case <-done:
-						continue
 					case <-ctx.Done():
-						return closed, ctx.Err()
 					}
+					continue
 				}
 				if current.completionRetry != nil {
 					current.completionRetry.Stop()
@@ -80,7 +90,10 @@ func (h *Hub) InterruptRooms(ctx context.Context) (int, error) {
 				if current.continuation != nil && current.continuation.timer != nil {
 					current.continuation.timer.Stop()
 				}
-				peers = roomConnections(current)
+				// Pending recoveries are excluded from broadcasts but still own sockets.
+				for _, peer := range current.connections {
+					peers = append(peers, peer)
+				}
 				h.removeRoom(current)
 				closed++
 			} else if completed := session.completed; completed != nil {
@@ -103,5 +116,5 @@ func (h *Hub) InterruptRooms(ctx context.Context) (int, error) {
 			break
 		}
 	}
-	return closed, nil
+	return closed, ctx.Err()
 }

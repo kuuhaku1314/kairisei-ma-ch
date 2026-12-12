@@ -47,7 +47,7 @@ func (s *Account) chargeMultiplayerStart(start MultiplayerAdmission, bpUse, meda
 		return ErrMultiplayerBattlePoints
 	}
 	medal, hadMedal := s.items[medalItemID]
-	if medalUse > 0 && (!hadMedal || medal.Num < medalUse) {
+	if medalUse > 0 && (!hadMedal || medal.Num < medalUse || itemExpiredAt(medal, now.Unix())) {
 		return ErrMultiplayerMedals
 	}
 	if start.CheckOnly {

@@ -55,7 +55,7 @@ func (s *Account) SkipTeamBattle(bossID, count int, profiles []gamestate.TeamBat
 	now := time.Now()
 	for id, amount := range costs {
 		item := s.items[id]
-		if item.LimitTime > 0 && now.Unix() >= int64(item.LimitTime) {
+		if itemExpiredAt(item, now.Unix()) {
 			return nil, ErrItemExpired
 		}
 		if item.Num < amount {

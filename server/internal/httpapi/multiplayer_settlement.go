@@ -27,12 +27,21 @@ func (h *accountBusinessHandler) SettleMultiplayerBattle(completed multiplayer.C
 
 func (a *API) settleMultiplayerBattle(completed multiplayer.CompletedBattle) error {
 	memberUserIDs := make([]int, 0, len(completed.Members))
+	players, arthur := 0, int8(0)
 	for _, member := range completed.Members {
 		accountID, err := multiplayerMemberAccountID(completed, member)
 		if err != nil {
 			return err
 		}
 		memberUserIDs = append(memberUserIDs, accountID)
+		// Count the starting players even if they later disconnected. Only
+		// owner fallback seats have a room ID distinct from their account ID.
+		if member.UserID == accountID {
+			players++
+		}
+		if member.UserID == a.initialState.User.UserID {
+			arthur = int8(member.ArthurType)
+		}
 	}
 	friendStates, err := a.friendPointAccountStates(memberUserIDs)
 	if err != nil {
@@ -76,15 +85,6 @@ func (a *API) settleMultiplayerBattle(completed multiplayer.CompletedBattle) err
 	if isRoomOwner {
 		entryRole = gamestate.BattleEntryMultiplayerHost
 		prepaidRoomID = completed.RoomID
-	}
-	players, arthur := 0, int8(0)
-	for _, member := range completed.Members {
-		if member.IsBuddy == 0 {
-			players++
-		}
-		if member.UserID == a.initialState.User.UserID {
-			arthur = int8(member.ArthurType)
-		}
 	}
 	completedAt := time.Unix(completed.CompletedAtUnix, 0)
 	settlement, err := a.account.CompleteMultiplayerBattle(game.TeamBattleContext{

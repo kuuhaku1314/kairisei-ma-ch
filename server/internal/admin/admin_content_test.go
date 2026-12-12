@@ -92,6 +92,10 @@ func TestAdminContentAtomicConfigAndRestart(t *testing.T) {
 	if err := restarted.InitializeContent(base, ""); err != nil || len(restarted.content.configuration.State.TradeShopProfiles) != 0 {
 		t.Fatal("deleted shop resurrected on restart", err)
 	}
+	currency := admin.catalogByKey["8:4000"]
+	delete(admin.catalogByKey, "8:4000")
+	testfixture.CallContentAdmin(t, router, "POST", "/shops/1/restore", map[string]any{"expected_revision": 2}, 400)
+	admin.catalogByKey["8:4000"] = currency
 	testfixture.CallContentAdmin(t, router, "POST", "/shops/1/restore", map[string]any{"expected_revision": 2}, 200)
 	restored := ops.content.configuration.State.TradeShopProfiles
 	if len(restored) != 1 || !restored[0].Disabled || restored[0].Lineups[0].LineupID != 2 {

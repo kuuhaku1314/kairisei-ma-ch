@@ -227,7 +227,7 @@ func TestBuddyConsumptionReturnsBusinessErrors(t *testing.T) {
 }
 
 func TestAlchemyEvolutionConsumesItemsAndPreservesCardInventory(t *testing.T) {
-	for _, name := range []string{"success", "insufficient first item", "missing second item", "wrong item", "stack channel", "instance channel", "ordinary evolution", "not full level", "insufficient gold"} {
+	for _, name := range []string{"success", "insufficient first item", "missing second item", "expired second item", "wrong item", "stack channel", "instance channel", "ordinary evolution", "not full level", "insufficient gold"} {
 		t.Run(name, func(t *testing.T) {
 			s := ConsumptionTestStore(t)
 			s.cards[0].Level = 1
@@ -248,6 +248,8 @@ func TestAlchemyEvolutionConsumesItemsAndPreservesCardInventory(t *testing.T) {
 				s.items[20] = gamestate.Item{ItemID: 20, Num: 2}
 			case "missing second item":
 				delete(s.items, 21)
+			case "expired second item":
+				s.items[21] = gamestate.Item{ItemID: 21, Num: 2, LimitTime: 1700000000}
 			case "wrong item":
 				itemIDs[1] = 22
 			case "stack channel":

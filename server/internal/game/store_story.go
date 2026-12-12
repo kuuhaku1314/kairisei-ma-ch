@@ -388,7 +388,7 @@ func (s *Account) UnlockEventStory(storySubID int) ([]gamestate.Item, []gamestat
 	now := time.Now().Unix()
 	for itemID, cost := range itemCosts {
 		item, exists := s.items[itemID]
-		if !exists || item.Num < cost || item.LimitTime > 0 && now >= int64(item.LimitTime) {
+		if !exists || item.Num < cost || itemExpiredAt(item, now) {
 			return nil, nil, ErrInsufficientMaterials
 		}
 	}

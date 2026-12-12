@@ -75,6 +75,12 @@ func (a *API) changeExchangeDeletion(w http.ResponseWriter, r *http.Request) {
 	}
 	selected.Deleted = r.Method == http.MethodDelete
 	selected.Disabled = true
+	if !selected.Deleted {
+		if err := a.validateExchange(selected.TradeShopProfile, c.exchangeProfiles()); err != nil {
+			WriteAdminError(w, 400, err.Error())
+			return
+		}
+	}
 	next := make(map[int]exchangeShop, len(c.shops)+1)
 	for id, shop := range c.shops {
 		next[id] = shop

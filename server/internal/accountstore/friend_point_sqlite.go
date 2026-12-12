@@ -25,12 +25,13 @@ func (accounts *Accounts) ListFollowerFriendPointAccounts(userID int, limit int)
 	if userID < PrimaryUserID || limit <= 0 {
 		return nil, 0, errors.New("invalid CN follower display selection")
 	}
-	database, err := accounts.storage.OpenRead()
+	tx, err := accounts.storage.beginReadSnapshot()
 	if err != nil {
 		return nil, 0, err
 	}
+	defer tx.Rollback()
 	var total int
-	if err := database.QueryRowContext(context.Background(),
+	if err := tx.QueryRow(
 		`SELECT COUNT(*) FROM cn_local_account_follow WHERE followed_user_id = ?`, userID).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("count CN followers: %w", err)
 	}
@@ -39,8 +40,12 @@ func (accounts *Accounts) ListFollowerFriendPointAccounts(userID int, limit int)
   WHERE followed_user_id = ?1
   ORDER BY julianday(created_utc) DESC, follower_user_id DESC LIMIT ?2
  ) `
-	relations, err := accounts.queryPartnerRelations(userID, selection+partnerRelationProjection+
+	rows, err := tx.Query(selection+partnerRelationProjection+
 		" ORDER BY s.followed_at DESC, a.user_id DESC", userID, limit)
+	if err != nil {
+		return nil, 0, fmt.Errorf("query CN followers: %w", err)
+	}
+	relations, err := scanPartnerRelations(rows)
 	return relations, total, err
 }
 
