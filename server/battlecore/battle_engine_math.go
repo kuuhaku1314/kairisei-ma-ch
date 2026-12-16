@@ -335,8 +335,7 @@ func selfScaledParameterValueScaled(role CombatSkillRole, level int, chainCount 
 func targetScaledParameterValue(role CombatSkillRole, level int, sourceValue int) int {
 	// Native roles 18/31/147 carry p7 as the positive source cap for the
 	// selected target's p3 battle parameter. The producer also includes p5
-	// coefficient growth and p6 fixed growth; original master rows use zero,
-	// while workshop-authored values must retain both at enemy skill level 1.
+	// coefficient growth and p6 fixed growth, including at skill level 1.
 	sourceValue = maxInt(0, sourceValue)
 	if capValue := combatParameterInt(role.Parameters[6]); capValue > 0 {
 		sourceValue = minInt(sourceValue, capValue)
